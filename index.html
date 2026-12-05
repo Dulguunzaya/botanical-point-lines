@@ -22,6 +22,8 @@
   #bar button:hover { background: rgba(48, 48, 58, 0.85); }
   #bar button.on { background: #ececf2; color: #111; border-color: #ececf2; }
   #bar .sep { flex: none; width: 1px; background: var(--line); margin: 4px 4px; }
+  #lily { position: fixed; top: 38px; right: 22px; color: #c9c9d4; font-size: 11px; letter-spacing: 0.08em; text-decoration: none; }
+  #lily:hover { color: #fff; }
   #err { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; color: var(--dim); }
   @media (max-width: 760px) { #hint { display: none; } }
 </style>
@@ -30,6 +32,7 @@
 <canvas id="c"></canvas>
 <div id="hint">drag: эргүүлэх · scroll: zoom · hover: сарниулах · space: дэлбээлэх · 1–7: цэцэг</div>
 <div id="title"></div>
+<a id="lily" href="lily.html">Lilium Orientalis →</a>
 <nav id="bar"></nav>
 <div id="err">Энэ браузер WebGL2 дэмжихгүй байна.</div>
 <script>

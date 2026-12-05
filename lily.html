@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lilium Orientalis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root { --c: #7dff9a; --dim: #8a8f98; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #e8e8ee;
+    font-family: "Space Mono", ui-monospace, Menlo, monospace; }
+  canvas { display: block; position: fixed; inset: 0; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .vignette { position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.75) 100%); }
+  .hud { position: fixed; pointer-events: none; text-transform: uppercase; }
+  .tl { top: 22px; left: 26px; right: 26px; }
+  .tl h1 { margin: 0; font-size: clamp(20px, 3.2vw, 34px); letter-spacing: 0.04em; font-weight: 700; }
+  .tl p { margin: 4px 0 10px; font-size: 11px; letter-spacing: 0.12em; color: var(--dim); }
+  .ruler { height: 7px; max-width: 760px; border-bottom: 1px solid rgba(255, 255, 255, 0.35);
+    background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.35) 0 1px, transparent 1px 48px) bottom / 100% 6px no-repeat; }
+  .tr { top: 24px; right: 26px; font-size: 11px; color: var(--dim); letter-spacing: 0.06em; }
+  .bl { left: 26px; right: 26px; bottom: max(26px, env(safe-area-inset-bottom)); }
+  #stage { font-size: clamp(12px, 1.5vw, 15px); font-weight: 700; letter-spacing: 0.05em; color: var(--c);
+    text-shadow: 0 0 12px var(--c); transition: color 0.6s, text-shadow 0.6s; }
+  .bar { position: relative; height: 2px; margin: 9px 0 7px; max-width: 760px; background: rgba(255, 255, 255, 0.12); }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--c); box-shadow: 0 0 10px var(--c);
+    transition: background 0.6s; }
+  .bar i::after { content: ""; position: absolute; right: -3px; top: -3px; width: 8px; height: 8px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 10px var(--c); }
+  #pct { font-size: 11px; color: var(--dim); letter-spacing: 0.08em; }
+  .br { right: 26px; bottom: max(26px, env(safe-area-inset-bottom)); font-size: 10px; color: var(--dim); letter-spacing: 0.14em; text-align: right; }
+  #replay { pointer-events: auto; display: block; margin: 0 0 10px auto; background: rgba(255, 255, 255, 0.04); color: #ddd;
+    border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 3px; padding: 6px 10px; font: inherit; font-size: 10px;
+    letter-spacing: 0.14em; cursor: pointer; }
+  #replay:hover { background: rgba(255, 255, 255, 0.12); }
+  @media (max-width: 640px) { .tr { top: auto; bottom: 120px; } .bl { right: 120px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="vignette"></div>
+<header class="hud tl">
+  <h1>Lilium Orientalis</h1>
+  <p>Genus: Lilium &nbsp;//&nbsp; Family: Liliaceae</p>
+  <div class="ruler"></div>
+</header>
+<div class="hud tr" id="cam">CAM [θ:+0.0° φ:+0.0°]</div>
+<footer class="hud bl">
+  <div id="stage">Stage 01 // Vascular stems &amp; lanceolate foliage</div>
+  <div class="bar"><i id="fill"></i></div>
+  <div id="pct">0% compiled</div>
+</footer>
+<div class="hud br"><button id="replay">↻ Replay</button>Procedural</div>
+
+<script type="module">
+// A lily grown from parametric surfaces: no images, no models, only math.
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+
+const TAU = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+const mixc = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+const hash = (a, b, c) => { const s = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return s - Math.floor(s); };
+
+// ---------- renderer ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.05, 100);
+const narrow = innerWidth < innerHeight;
+camera.position.set(3.2, 1.0, narrow ? 11 : 7.8);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.55, 0);
+Object.assign(controls, { enableDamping: true, dampingFactor: 0.06, autoRotate: true, autoRotateSpeed: 0.55, enablePan: false, minDistance: 2.5, maxDistance: 14 });
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.45, 0.35);
+composer.addPass(bloom);
+
+// ---------- a parametric surface drawn as glowing fill + wireframe + vertex dots ----------
+class Surface {
+  constructor(parent, nu, nv, { fill = 0.25, line = 0.7, dots = 0.85, dot = 0.014 } = {}) {
+    this.nu = nu; this.nv = nv;
+    const n = (nu + 1) * (nv + 1);
+    this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 3);
+    this.pa = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.ca = new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage);
+    const id = (i, j) => j * (nu + 1) + i, tri = [], lin = [];
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+      if (i < nu) lin.push(id(i, j), id(i + 1, j));
+      if (j < nv) lin.push(id(i, j), id(i, j + 1));
+      if (i < nu && j < nv) {
+        tri.push(id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j), id(i + 1, j + 1), id(i, j + 1));
+        lin.push(id(i, j), id(i + 1, j + 1)); // diagonals make the triangle mesh
+      }
+    }
+    const geo = (index) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", this.pa); g.setAttribute("color", this.ca); if (index) g.setIndex(index); return g; };
+    const common = { vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
+    this.fillMat = new THREE.MeshBasicMaterial({ ...common, blending: THREE.NormalBlending, opacity: fill, side: THREE.DoubleSide });
+    this.lineMat = new THREE.LineBasicMaterial({ ...common, opacity: line });
+    this.dotMat = new THREE.PointsMaterial({ ...common, opacity: dots, size: dot });
+    this.group = new THREE.Group();
+    for (const o of [new THREE.Mesh(geo(tri), this.fillMat), new THREE.LineSegments(geo(lin), this.lineMat), new THREE.Points(geo(null), this.dotMat)]) {
+      o.frustumCulled = false; this.group.add(o);
+    }
+    parent.add(this.group);
+    this.out = new Float32Array(6);
+  }
+  // fn(u, v, i, j, out) writes x, y, z, r, g, b into out
+  set(fn) {
+    const { nu, nv, out, pos, col } = this;
+    for (let j = 0, k = 0; j <= nv; j++) for (let i = 0; i <= nu; i++, k += 3) {
+      fn(i / nu, j / nv, i, j, out);
+      pos[k] = out[0]; pos[k + 1] = out[1]; pos[k + 2] = out[2];
+      col[k] = out[3]; col[k + 1] = out[4]; col[k + 2] = out[5];
+    }
+    this.pa.needsUpdate = true; this.ca.needsUpdate = true;
+  }
+  set visible(v) { this.group.visible = v; }
+}
+
+// a thin tube along a curve c(t) -> [x, y, z]
+function tube(s, curve, radius, color) {
+  s.set((u, v, i, j, o) => {
+    const p = curve(u), q = curve(Math.min(1, u + 0.02)), d = norm([q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
+    const a = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], s1 = norm(cross(d, a)), s2 = cross(d, s1), th = v * TAU;
+    for (let k = 0; k < 3; k++) o[k] = p[k] + (s1[k] * Math.cos(th) + s2[k] * Math.sin(th)) * radius;
+    o[3] = color[0]; o[4] = color[1]; o[5] = color[2];
+  });
+}
+const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+// ---------- palette ----------
+const STEM = [0.3, 1.0, 0.72], LEAF = [0.32, 0.95, 0.3], BUD_BASE = [0.4, 0.95, 0.45], BUD_TIP = [1.0, 0.45, 0.72];
+const WIRE = [0.9, 0.86, 0.94], PETAL = [1.0, 0.96, 0.98], PINK = [0.95, 0.18, 0.52], SPOT = [0.82, 0.1, 0.38], POLLEN = [1.0, 0.52, 0.22];
+
+// ---------- plant ----------
+const plant = new THREE.Group();
+plant.position.y = -2.0;
+scene.add(plant);
+const H = 3.7;
+const stemAt = (f) => [0.07 * Math.sin(f * 2.2), f * H, 0.05 * Math.sin(f * 3.1)];
+
+const stem = new Surface(plant, 60, 8, { fill: 0.32, line: 0.75, dots: 0.7 });
+
+class Leaf {
+  constructor(f, az, length, width) {
+    Object.assign(this, { f, az, length, width });
+    this.group = new THREE.Group(); plant.add(this.group);
+    this.s = new Surface(this.group, 26, 10, { fill: 0.55, line: 0.55, dots: 0.8 });
+  }
+  update(g) {
+    const open = smooth(this.f, this.f + 0.22, g);
+    this.s.visible = open > 0.001;
+    if (!open) return;
+    this.group.position.set(...stemAt(this.f));
+    this.group.rotation.y = this.az;
+    const L = this.length * (0.3 + 0.7 * open), W = this.width, nu = this.s.nu, ds = L / nu;
+    const b0 = mix(1.35, 0.5, open), droop = 0.9 * open, fold = mix(1.25, 0.28, open);
+    const cx = [0], cy = [0], ang = [b0];
+    for (let i = 1; i <= nu; i++) { const u = (i - 0.5) / nu, b = b0 - droop * u * u; cx[i] = cx[i - 1] + Math.cos(b) * ds; cy[i] = cy[i - 1] + Math.sin(b) * ds; ang[i] = b; }
+    this.s.set((u, v, i, j, o) => {
+      const vv = v * 2 - 1, w = W * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.6)), 1.2) * (0.4 + 0.6 * open), b = ang[i];
+      const up = Math.abs(vv) * w * Math.sin(fold);
+      o[0] = cx[i] + 0.045 - Math.sin(b) * up; o[1] = cy[i] + Math.cos(b) * up; o[2] = vv * w * Math.cos(fold);
+      const k = 0.75 + 0.25 * (1 - Math.abs(vv));
+      o[3] = LEAF[0] * k; o[4] = LEAF[1] * k; o[5] = LEAF[2] * k;
+    });
+  }
+}
+
+class Bud {
+  constructor(f, az, tilt) {
+    Object.assign(this, { f, az, tilt });
+    this.group = new THREE.Group(); plant.add(this.group);
+    this.s = new Surface(this.group, 22, 12, { fill: 0.35, line: 0.65, dots: 0.85 });
+    this.stalk = new Surface(plant, 8, 4, { fill: 0.3, line: 0.6, dots: 0 });
+    const base = new THREE.Vector3(...stemAt(f));
+    const dir = new THREE.Vector3(Math.sin(tilt) * Math.cos(az), Math.cos(tilt), Math.sin(tilt) * Math.sin(az));
+    this.tip = base.clone().addScaledVector(dir, 0.16);
+    this.group.position.copy(this.tip);
+    this.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    tube(this.stalk, (t) => [mix(base.x, this.tip.x, t), mix(base.y, this.tip.y, t), mix(base.z, this.tip.z, t)], 0.018, STEM);
+  }
+  update(g) {
+    const grow = smooth(this.f - 0.05, this.f + 0.05, g);
+    this.s.visible = this.stalk.visible = grow > 0.001;
+    this.group.scale.setScalar(Math.max(grow, 0.001));
+    this.s.set((u, v, i, j, o) => {
+      const th = v * TAU, r = 0.085 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.62)), 0.85) * (1 + 0.07 * Math.cos(3 * th));
+      o[0] = r * Math.cos(th); o[1] = u * 0.48; o[2] = r * Math.sin(th);
+      const c = mixc(BUD_BASE, BUD_TIP, smooth(0.15, 0.85, u));
+      o[3] = c[0]; o[4] = c[1]; o[5] = c[2];
+    });
+  }
+}
+
+class Lily {
+  constructor(f, az, tilt, reach, seed) {
+    Object.assign(this, { f, az, tilt, seed });
+    const base = new THREE.Vector3(...stemAt(f));
+    const dir = new THREE.Vector3(Math.sin(tilt) * Math.cos(az), Math.cos(tilt), Math.sin(tilt) * Math.sin(az));
+    const out = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
+    this.center = base.clone().addScaledVector(out, reach).add(new THREE.Vector3(0, 0.22, 0));
+    this.group = new THREE.Group(); plant.add(this.group);
+    this.group.position.copy(this.center);
+    this.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const mid = base.clone().addScaledVector(out, reach * 0.35).add(new THREE.Vector3(0, 0.2, 0));
+    this.stalk = new Surface(plant, 12, 5, { fill: 0.3, line: 0.65, dots: 0 });
+    const c = this.center;
+    tube(this.stalk, (t) => { const a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t; return [a * base.x + b * mid.x + d * c.x, a * base.y + b * mid.y + d * c.y, a * base.z + b * mid.z + d * c.z]; }, 0.02, STEM);
+
+    this.petals = [];
+    for (let k = 0; k < 6; k++) {
+      const inner = k % 2 === 0;
+      this.petals.push({ inner, a: (k / 6) * TAU + seed, W: inner ? 0.3 : 0.2, s: new Surface(this.group, 22, 10, { fill: 0.1, line: 0.3, dots: 0.4, dot: 0.012 }) });
+    }
+    this.filaments = []; this.anthers = [];
+    for (let k = 0; k < 6; k++) {
+      this.filaments.push(new Surface(this.group, 12, 3, { fill: 0.2, line: 0.7, dots: 0 }));
+      this.anthers.push(new Surface(this.group, 8, 6, { fill: 0.45, line: 0.6, dots: 0.6 }));
+    }
+    this.pistil = new Surface(this.group, 12, 3, { fill: 0.2, line: 0.7, dots: 0 });
+    this.stigma = new Surface(this.group, 8, 8, { fill: 0.45, line: 0.6, dots: 0.5 });
+    this.rho = new Float32Array(23); this.y = new Float32Array(23); this.al = new Float32Array(23);
+  }
+
+  update(g, o, c3) {
+    const grow = smooth(this.f - 0.04, this.f + 0.08, g);
+    const show = grow > 0.001;
+    this.group.visible = this.stalk.visible = show;
+    if (!show) return;
+    this.group.scale.setScalar(grow * 1.05);
+    const bud = 1 - smooth(0.0, 0.4, o);
+    for (const p of this.petals) this.petal(p, o, c3, bud);
+    for (const s of this.petals) s.s.fillMat.opacity = 0.06 + 0.55 * c3;
+
+    const len = 0.15 + 0.85 * o, inside = smooth(0.25, 0.7, o);
+    this.filaments.forEach((s, k) => {
+      const b = (k / 6) * TAU + this.seed + 0.5;
+      const fil = (t) => [Math.cos(b) * 0.2 * t * len, 0.06 + 0.52 * t * len - 0.12 * t * t * len, Math.sin(b) * 0.2 * t * len];
+      s.visible = this.anthers[k].visible = inside > 0.01;
+      tube(s, fil, 0.006, mixc(WIRE, [0.7, 1.0, 0.75], c3));
+      const c = fil(1), d = [Math.cos(b), 0, Math.sin(b)], side = [-Math.sin(b), 0, Math.cos(b)], r = inside;
+      const col = mixc(WIRE, POLLEN, c3);
+      this.anthers[k].set((u, v, i, j, out) => {
+        const ph = u * Math.PI, th = v * TAU, sp = Math.sin(ph);
+        for (let a = 0; a < 3; a++) out[a] = c[a] + d[a] * 0.045 * r * Math.cos(ph) + side[a] * 0.016 * r * sp * Math.sin(th) + (a === 1 ? 0.016 * r * sp * Math.cos(th) : 0);
+        out[3] = col[0]; out[4] = col[1]; out[5] = col[2];
+      });
+    });
+    const pis = (t) => [0.02 * t * len, 0.06 + 0.5 * t * len, 0];
+    this.pistil.visible = this.stigma.visible = inside > 0.01;
+    tube(this.pistil, pis, 0.007, mixc(WIRE, [0.75, 1.0, 0.8], c3));
+    const top = pis(1), sc = mixc(WIRE, [0.6, 1.0, 0.65], c3);
+    this.stigma.set((u, v, i, j, out) => {
+      const ph = u * Math.PI, th = v * TAU, r = 0.026 * inside * (1 + 0.25 * Math.cos(3 * th) * Math.sin(ph));
+      out[0] = top[0] + r * Math.sin(ph) * Math.cos(th); out[1] = top[1] + r * Math.cos(ph); out[2] = top[2] + r * Math.sin(ph) * Math.sin(th);
+      out[3] = sc[0]; out[4] = sc[1]; out[5] = sc[2];
+    });
+  }
+
+  // one tepal: a centreline that bends outward and curls back as it opens, with a cupped, wavy blade around it
+  petal(p, o, c3, bud) {
+    const { inner, a, W } = p, nu = p.s.nu, L = (inner ? 1 : 0.95) * (0.5 + 0.5 * o), ds = L / nu;
+    const a0 = 0.08 + (inner ? 0.8 : 0.95) * o, curl = (inner ? 1.15 : 1.4) * o;
+    const { rho, y, al } = this;
+    rho[0] = 0.02; y[0] = 0; al[0] = a0;
+    for (let i = 1; i <= nu; i++) { const u = (i - 0.5) / nu, b = a0 + curl * u * u; rho[i] = rho[i - 1] + Math.sin(b) * ds; y[i] = y[i - 1] + Math.cos(b) * ds; al[i] = b; }
+    const ca = Math.cos(a), sa = Math.sin(a), seed = this.seed;
+    p.s.set((u, v, i, j, out) => {
+      const vv = v * 2 - 1, b = al[i];
+      const w = W * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.72)), 0.95) * (0.7 + 0.3 * o);
+      const lat = vv * w, cup = vv * vv * w * (inner ? 0.42 : 0.3);
+      const R = rho[i] - Math.cos(b) * cup;
+      const Y = y[i] + Math.sin(b) * cup + 0.03 * o * Math.sin(vv * 7 + u * 5) * Math.abs(vv) * u;
+      out[0] = ca * R - sa * lat; out[1] = Y; out[2] = sa * R + ca * lat;
+
+      const stripe = Math.exp(-(vv * vv) / (inner ? 0.3 : 0.18)) * smooth(0.0, 0.15, u) * (1 - smooth(0.55, 0.92, u));
+      let c = mixc(PETAL, PINK, Math.min(1, stripe * 0.95 + 0.1 * Math.abs(vv)));
+      if (u < 0.6 && Math.abs(vv) < 0.65 && hash(i, j, a + seed) < 0.08) c = SPOT; // raised spots near the throat
+      c = mixc(WIRE, c, c3);
+      c = mixc(c, mixc(BUD_BASE, BUD_TIP, smooth(0.1, 0.9, u)), bud);
+      out[3] = c[0]; out[4] = c[1]; out[5] = c[2];
+    });
+  }
+}
+
+const leaves = Array.from({ length: 9 }, (_, i) => new Leaf(0.05 + i * 0.07, i * 2.4 + 0.6, 0.85 - i * 0.045, 0.13));
+const lilies = [new Lily(0.62, 0.9, 1.05, 0.5, 0.2), new Lily(0.72, 2.9, 1.0, 0.45, 1.1), new Lily(0.8, 4.9, 0.9, 0.4, 2.0)];
+const buds = [new Bud(0.99, 0.0, 0.18), new Bud(0.93, 3.6, 0.55)];
+
+// ---------- timeline ----------
+const T1 = 6, T2 = 5.5, T3 = 3.5, HOLD = 6, TOTAL = T1 + T2 + T3;
+const STAGES = [
+  ["Stage 01 // Vascular stems & lanceolate foliage", "#7dff9a"],
+  ["Stage 02 // Petal kinematics & morphology", "#ff8fc4"],
+  ["Stage 03 // Complete botanical specimen (final)", "#ffd479"],
+];
+const $ = (id) => document.getElementById(id);
+let time = Number(new URLSearchParams(location.search).get("t")) || 0, shown = -1;
+$("replay").onclick = () => { time = 0; };
+
+function update() {
+  const g = 1 - Math.pow(1 - clamp(time / T1), 2.2); // stem growth, fast then slow
+  const t2 = clamp((time - T1) / T2), c3 = smooth(0, 1, (time - T1 - T2) / T3);
+
+  stem.set((u, v, i, j, o) => {
+    const p = stemAt(u * g), th = v * TAU, r = 0.045 * (1 - 0.25 * u);
+    o[0] = p[0] + r * Math.cos(th); o[1] = p[1]; o[2] = p[2] + r * Math.sin(th);
+    o[3] = STEM[0]; o[4] = STEM[1]; o[5] = STEM[2];
+  });
+  stem.visible = g > 0.001;
+  for (const l of leaves) l.update(g);
+  for (const b of buds) b.update(g);
+  lilies.forEach((l, k) => l.update(g, smooth(k * 0.14, k * 0.14 + 0.72, t2), c3));
+
+  const stage = time < T1 ? 0 : time < T1 + T2 ? 1 : 2;
+  if (stage !== shown) {
+    shown = stage;
+    $("stage").textContent = STAGES[stage][0];
+    document.documentElement.style.setProperty("--c", STAGES[stage][1]);
+  }
+  const pct = Math.round(clamp(time / TOTAL) * 100);
+  $("fill").style.width = pct + "%";
+  $("pct").textContent = `${pct}% compiled`;
+}
+
+function camText() {
+  const d = camera.position.clone().sub(controls.target);
+  const th = THREE.MathUtils.radToDeg(Math.atan2(d.x, d.z)), ph = THREE.MathUtils.radToDeg(Math.asin(d.y / d.length()));
+  const f = (x) => (x >= 0 ? "+" : "") + x.toFixed(1) + "°";
+  return `CAM [θ:${f(th)} φ:${f(-ph)}]`;
+}
+
+const clock = new THREE.Clock();
+let camTick = 0;
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  time += dt;
+  if (time > TOTAL + HOLD) time = 0;
+  update();
+  controls.update();
+  if ((camTick += dt) > 0.1) { camTick = 0; $("cam").textContent = camText(); }
+  composer.render();
+  requestAnimationFrame(frame);
+}
+frame();
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+addEventListener("keydown", (e) => { if (e.key === "r" || e.key === " ") time = 0; });
+</script>
+</body>
+</html>
